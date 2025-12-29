@@ -1,0 +1,158 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-datasources
+data:
+  prometheus.yaml: |
+    apiVersion: 1
+    datasources:
+    - name: Prometheus
+      type: prometheus
+      access: proxy
+      url: http://prometheus:9090
+      isDefault: true
+      editable: true
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards-config
+data:
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+    - name: 'Default'
+      orgId: 1
+      folder: ''
+      type: file
+      disableDeletion: false
+      editable: true
+      options:
+        path: /var/lib/grafana/dashboards
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-service
+data:
+  service-dashboard.json: |
+    {
+      "dashboard": {
+        "title": "Go Service Metrics",
+        "panels": [
+          {
+            "id": 1,
+            "title": "Request Rate (RPS)",
+            "targets": [
+              {
+                "expr": "rate(metrics_received_total[1m])",
+                "legendFormat": "RPS"
+              }
+            ],
+            "type": "graph"
+          },
+          {
+            "id": 2,
+            "title": "Anomalies Detected",
+            "targets": [
+              {
+                "expr": "rate(anomalies_detected_total[5m])",
+                "legendFormat": "Anomalies/sec"
+              }
+            ],
+            "type": "graph"
+          },
+          {
+            "id": 3,
+            "title": "Request Duration (p99)",
+            "targets": [
+              {
+                "expr": "histogram_quantile(0.99, rate(http_request_duration_seconds_bucket[5m]))",
+                "legendFormat": "p99 latency"
+              }
+            ],
+            "type": "graph"
+          },
+          {
+            "id": 4,
+            "title": "Pod Replicas",
+            "targets": [
+              {
+                "expr": "count(kube_pod_info{pod=~\"go-service.*\"})",
+                "legendFormat": "Active Pods"
+              }
+            ],
+            "type": "stat"
+          }
+        ]
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  labels:
+    app: grafana
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: grafana
+  template:
+    metadata:
+      labels:
+        app: grafana
+    spec:
+      containers:
+      - name: grafana
+        image: grafana/grafana:10.2.0
+        ports:
+        - containerPort: 3000
+          name: http
+        env:
+        - name: GF_SECURITY_ADMIN_PASSWORD
+          value: admin
+        - name: GF_SECURITY_ADMIN_USER
+          value: admin
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        volumeMounts:
+        - name: grafana-datasources
+          mountPath: /etc/grafana/provisioning/datasources
+        - name: grafana-dashboards-config
+          mountPath: /etc/grafana/provisioning/dashboards
+        - name: grafana-dashboard-service
+          mountPath: /var/lib/grafana/dashboards
+      volumes:
+      - name: grafana-datasources
+        configMap:
+          name: grafana-datasources
+      - name: grafana-dashboards-config
+        configMap:
+          name: grafana-dashboards-config
+      - name: grafana-dashboard-service
+        configMap:
+          name: grafana-dashboard-service
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  labels:
+    app: grafana
+spec:
+  type: NodePort
+  ports:
+  - port: 3000
+    targetPort: 3000
+    nodePort: 30030
+    protocol: TCP
+    name: http
+  selector:
+    app: grafana
